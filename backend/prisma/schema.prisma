@@ -1,0 +1,507 @@
+datasource db {
+  provider = "postgresql"
+}
+
+generator client {
+  provider = "prisma-client"
+  output   = "./generated"
+}
+
+// -------------------------
+// Identity
+// -------------------------
+
+model User {
+  id                   String  @id @default(uuid()) @db.Uuid
+  email                String  @unique
+  phoneNumber          String? @map("phone_number")
+  secondaryPhoneNumber String? @map("secondary_phone_number")
+
+  kycStatus KycStatus  @default(NOT_STARTED) @map("kyc_status")
+  riskLevel RiskLevel  @default(LOW) @map("risk_level")
+  status    UserStatus @default(ACTIVE)
+
+  accounts         Account[]
+  depositAddresses DepositAddress[]
+  deposits         Deposit[]
+  withdrawals      Withdrawal[]
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("users")
+}
+
+enum KycStatus {
+  NOT_STARTED
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum RiskLevel {
+  LOW
+  MEDIUM
+  HIGH
+  BLOCKED
+}
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+  CLOSED
+}
+
+// -------------------------
+// Assets & Chains
+// -------------------------
+
+model Asset {
+  id                String      @id @default(uuid()) @db.Uuid
+  symbol            String      @unique
+  name              String
+  canonicalDecimals Int         @map("canonical_decimals")
+  status            AssetStatus @default(ENABLED)
+
+  accounts      Account[]
+  chainAssets   ChainAsset[]
+  ledgerEntries LedgerEntry[]
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("assets")
+}
+
+model Chain {
+  id                    String      @id @default(uuid()) @db.Uuid
+  chainKey              String      @unique @map("chain_key")
+  name                  String
+  confirmationThreshold Int         @map("confirmation_threshold")
+  status                ChainStatus @default(ENABLED)
+
+  chainAssets      ChainAsset[]
+  depositAddresses DepositAddress[]
+  blocks           ChainBlock[]
+  transactions     BlockchainTransaction[]
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("chains")
+}
+
+model ChainAsset {
+  id              String           @id @default(uuid()) @db.Uuid
+  assetId         String           @map("asset_id") @db.Uuid
+  chainId         String           @map("chain_id") @db.Uuid
+  contractAddress String?          @map("contract_address")
+  onChainDecimals Int              @map("on_chain_decimals")
+  isNativeAsset   Boolean          @default(false) @map("is_native_asset")
+  status          ChainAssetStatus @default(ENABLED)
+
+  asset Asset @relation(fields: [assetId], references: [id])
+  chain Chain @relation(fields: [chainId], references: [id])
+
+  observedTransfers ObservedTransfer[]
+  deposits          Deposit[]
+  withdrawals       Withdrawal[]
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@unique([chainId, assetId])
+  @@unique([chainId, contractAddress])
+  @@index([chainId, status])
+  @@map("chain_assets")
+}
+
+enum AssetStatus {
+  ENABLED
+  DISABLED
+}
+
+enum ChainStatus {
+  ENABLED
+  DISABLED
+  DEGRADED
+}
+
+enum ChainAssetStatus {
+  ENABLED
+  DEPOSITS_DISABLED
+  WITHDRAWALS_DISABLED
+  DISABLED
+}
+
+// -------------------------
+// Ledger
+// -------------------------
+
+model Account {
+  id      String @id @default(uuid()) @db.Uuid
+  userId  String @map("user_id") @db.Uuid
+  assetId String @map("asset_id") @db.Uuid
+
+  availableBalanceRaw Decimal @default(0) @map("available_balance_raw") @db.Decimal(78, 0)
+  reservedBalanceRaw  Decimal @default(0) @map("reserved_balance_raw") @db.Decimal(78, 0)
+
+  status AccountStatus @default(ACTIVE)
+
+  user  User  @relation(fields: [userId], references: [id])
+  asset Asset @relation(fields: [assetId], references: [id])
+
+  ledgerEntries LedgerEntry[]
+  deposits      Deposit[]
+  withdrawals   Withdrawal[]
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@unique([userId, assetId])
+  @@index([assetId])
+  @@map("accounts")
+}
+
+model LedgerEntry {
+  id        String @id @default(uuid()) @db.Uuid
+  accountId String @map("account_id") @db.Uuid
+  assetId   String @map("asset_id") @db.Uuid
+
+  amountRaw Decimal @map("amount_raw") @db.Decimal(78, 0)
+
+  direction LedgerDirection
+  type      LedgerEntryType
+
+  referenceType  String @map("reference_type")
+  referenceId    String @map("reference_id")
+  idempotencyKey String @unique @map("idempotency_key")
+
+  account Account @relation(fields: [accountId], references: [id])
+  asset   Asset   @relation(fields: [assetId], references: [id])
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@unique([accountId, type, referenceId])
+  @@index([referenceType, referenceId])
+  @@index([accountId, createdAt])
+  @@map("ledger_entries")
+}
+
+enum AccountStatus {
+  ACTIVE
+  FROZEN
+  CLOSED
+}
+
+enum LedgerDirection {
+  DEBIT
+  CREDIT
+}
+
+enum LedgerEntryType {
+  DEPOSIT_CREDIT
+  WITHDRAWAL_RESERVE
+  WITHDRAWAL_FINALIZE
+  WITHDRAWAL_RELEASE
+  FEE_DEBIT
+  ADJUSTMENT
+}
+
+// -------------------------
+// On-chain observation
+// -------------------------
+
+model DepositAddress {
+  id           String               @id @default(uuid()) @db.Uuid
+  userId       String               @map("user_id") @db.Uuid
+  chainId      String               @map("chain_id") @db.Uuid
+  address      String
+  keyReference String               @map("key_reference")
+  status       DepositAddressStatus @default(ACTIVE)
+
+  user  User  @relation(fields: [userId], references: [id])
+  chain Chain @relation(fields: [chainId], references: [id])
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@unique([chainId, address])
+  @@index([userId, chainId])
+  @@map("deposit_addresses")
+}
+
+model ChainBlock {
+  id          String   @id @default(uuid()) @db.Uuid
+  chainId     String   @map("chain_id") @db.Uuid
+  blockNumber BigInt   @map("block_number")
+  blockHash   String   @map("block_hash")
+  parentHash  String   @map("parent_hash")
+  processedAt DateTime @default(now()) @map("processed_at")
+
+  chain        Chain                   @relation(fields: [chainId], references: [id])
+  transactions BlockchainTransaction[]
+
+  @@unique([chainId, blockNumber])
+  @@unique([chainId, blockHash])
+  @@index([chainId, processedAt])
+  @@map("chain_blocks")
+}
+
+model BlockchainTransaction {
+  id      String  @id @default(uuid()) @db.Uuid
+  chainId String  @map("chain_id") @db.Uuid
+  blockId String? @map("block_id") @db.Uuid
+
+  txHash      String  @map("tx_hash")
+  blockNumber BigInt? @map("block_number")
+  blockHash   String? @map("block_hash")
+
+  fromAddress String  @map("from_address")
+  toAddress   String? @map("to_address")
+
+  status        ChainTxStatus @default(OBSERVED)
+  confirmations Int           @default(0)
+  observedAt    DateTime      @default(now()) @map("observed_at")
+
+  chain Chain       @relation(fields: [chainId], references: [id])
+  block ChainBlock? @relation(fields: [blockId], references: [id])
+
+  observedTransfers ObservedTransfer[]
+  withdrawals       Withdrawal[]
+
+  @@unique([chainId, txHash])
+  @@index([chainId, status])
+  @@index([blockId])
+  @@map("blockchain_transactions")
+}
+
+model ObservedTransfer {
+  id                 String @id @default(uuid()) @db.Uuid
+  chainTransactionId String @map("chain_transaction_id") @db.Uuid
+  chainAssetId       String @map("chain_asset_id") @db.Uuid
+
+  logIndex    Int    @map("log_index")
+  fromAddress String @map("from_address")
+  toAddress   String @map("to_address")
+
+  amountRaw Decimal @map("amount_raw") @db.Decimal(78, 0)
+
+  detectedAt DateTime @default(now()) @map("detected_at")
+
+  transaction BlockchainTransaction @relation(fields: [chainTransactionId], references: [id])
+  chainAsset  ChainAsset            @relation(fields: [chainAssetId], references: [id])
+
+  deposit Deposit?
+
+  @@unique([chainTransactionId, logIndex])
+  @@index([chainAssetId])
+  @@index([toAddress])
+  @@map("observed_transfers")
+}
+
+enum DepositAddressStatus {
+  ACTIVE
+  DISABLED
+}
+
+enum ChainTxStatus {
+  OBSERVED
+  CONFIRMING
+  CONFIRMED
+  FAILED
+  REORGED
+}
+
+// -------------------------
+// Transfers
+// -------------------------
+
+model Deposit {
+  id                 String @id @default(uuid()) @db.Uuid
+  userId             String @map("user_id") @db.Uuid
+  accountId          String @map("account_id") @db.Uuid
+  observedTransferId String @unique @map("observed_transfer_id") @db.Uuid
+  chainAssetId       String @map("chain_asset_id") @db.Uuid
+
+  amountRaw     Decimal       @map("amount_raw") @db.Decimal(78, 0)
+  confirmations Int           @default(0)
+  status        DepositStatus @default(DETECTED)
+
+  rejectionReason String? @map("rejection_reason")
+
+  riskAssessmentId String? @unique @map("risk_assessment_id") @db.Uuid
+
+  user             User             @relation(fields: [userId], references: [id])
+  account          Account          @relation(fields: [accountId], references: [id])
+  observedTransfer ObservedTransfer @relation(fields: [observedTransferId], references: [id])
+  chainAsset       ChainAsset       @relation(fields: [chainAssetId], references: [id])
+  riskAssessment   RiskAssessment?  @relation("DepositRiskAssessment", fields: [riskAssessmentId], references: [id])
+
+  createdAt  DateTime  @default(now()) @map("created_at")
+  updatedAt  DateTime  @updatedAt @map("updated_at")
+  creditedAt DateTime? @map("credited_at")
+
+  @@index([userId, status])
+  @@index([accountId])
+  @@index([chainAssetId])
+  @@map("deposits")
+}
+
+model Withdrawal {
+  id           String @id @default(uuid()) @db.Uuid
+  userId       String @map("user_id") @db.Uuid
+  accountId    String @map("account_id") @db.Uuid
+  chainAssetId String @map("chain_asset_id") @db.Uuid
+
+  destinationAddress String @map("destination_address")
+
+  amountRaw     Decimal @map("amount_raw") @db.Decimal(78, 0)
+  networkFeeRaw Decimal @default(0) @map("network_fee_raw") @db.Decimal(78, 0)
+
+  status         WithdrawalStatus @default(REQUESTED)
+  txHash         String?          @map("tx_hash")
+  idempotencyKey String           @map("idempotency_key")
+
+  chainTransactionId String? @map("chain_transaction_id") @db.Uuid
+  riskAssessmentId   String? @unique @map("risk_assessment_id") @db.Uuid
+
+  failureReason   String? @map("failure_reason")
+  rejectionReason String? @map("rejection_reason")
+
+  user             User                   @relation(fields: [userId], references: [id])
+  account          Account                @relation(fields: [accountId], references: [id])
+  chainAsset       ChainAsset             @relation(fields: [chainAssetId], references: [id])
+  chainTransaction BlockchainTransaction? @relation(fields: [chainTransactionId], references: [id])
+  riskAssessment   RiskAssessment?        @relation("WithdrawalRiskAssessment", fields: [riskAssessmentId], references: [id])
+
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+  confirmedAt DateTime? @map("confirmed_at")
+
+  @@unique([userId, idempotencyKey])
+  @@unique([chainAssetId, txHash])
+  @@index([userId, status])
+  @@index([accountId])
+  @@index([chainTransactionId])
+  @@map("withdrawals")
+}
+
+enum DepositStatus {
+  DETECTED
+  PENDING_CONFIRMATIONS
+  PENDING_RISK_SCREENING
+  UNDER_REVIEW
+  CREDITED
+  REJECTED
+  CHAIN_REORGED
+}
+
+enum WithdrawalStatus {
+  REQUESTED
+  POLICY_CHECKED
+  FUNDS_RESERVED
+  UNDER_REVIEW
+  APPROVED
+  SIGNED
+  BROADCASTED
+  CONFIRMING
+  CONFIRMED
+  FAILED
+  REJECTED
+  CANCELLED
+}
+
+// -------------------------
+// Compliance
+// -------------------------
+
+model RiskAssessment {
+  id          String          @id @default(uuid()) @db.Uuid
+  subjectType RiskSubjectType @map("subject_type")
+  subjectId   String          @map("subject_id")
+
+  riskLevel RiskLevel @map("risk_level")
+  score     Int
+  reason    String?
+
+  deposit    Deposit?    @relation("DepositRiskAssessment")
+  withdrawal Withdrawal? @relation("WithdrawalRiskAssessment")
+
+  complianceCase ComplianceCase?
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([subjectType, subjectId])
+  @@index([riskLevel])
+  @@map("risk_assessments")
+}
+
+model ComplianceCase {
+  id               String  @id @default(uuid()) @db.Uuid
+  riskAssessmentId String? @unique @map("risk_assessment_id") @db.Uuid
+
+  subjectType RiskSubjectType @map("subject_type")
+  subjectId   String          @map("subject_id")
+
+  status   ComplianceCaseStatus @default(OPEN)
+  reason   String
+  decision String?
+
+  riskAssessment RiskAssessment? @relation(fields: [riskAssessmentId], references: [id])
+
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+  decidedAt DateTime? @map("decided_at")
+
+  @@index([subjectType, subjectId])
+  @@index([status])
+  @@map("compliance_cases")
+}
+
+enum RiskSubjectType {
+  USER
+  DEPOSIT
+  WITHDRAWAL
+  ADDRESS
+  TRANSACTION
+}
+
+enum ComplianceCaseStatus {
+  OPEN
+  APPROVED
+  REJECTED
+  CLOSED
+}
+
+// -------------------------
+// Messaging / Outbox
+// -------------------------
+
+model OutboxEvent {
+  id            String @id @default(uuid()) @db.Uuid
+  aggregateType String @map("aggregate_type")
+  aggregateId   String @map("aggregate_id")
+
+  eventType    String @map("event_type")
+  eventVersion Int    @map("event_version")
+
+  payload Json
+
+  status        OutboxStatus @default(PENDING)
+  attemptCount  Int          @default(0) @map("attempt_count")
+  failureReason String?      @map("failure_reason")
+
+  createdAt   DateTime  @default(now()) @map("created_at")
+  publishedAt DateTime? @map("published_at")
+
+  @@index([status, createdAt])
+  @@index([aggregateType, aggregateId])
+  @@map("outbox_events")
+}
+
+enum OutboxStatus {
+  PENDING
+  PUBLISHED
+  FAILED
+}
