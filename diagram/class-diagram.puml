@@ -1,0 +1,468 @@
+@startuml
+title Custodial Crypto Processor - TypeScript Domain Class Diagram
+
+skinparam classAttributeIconSize 0
+skinparam linetype ortho
+skinparam nodesep 80
+skinparam ranksep 80
+hide empty members
+
+left to right direction
+
+package "Identity" {
+  class User {
+    - id: UserId
+    - email: string
+    - kycStatus: KycStatus
+    - riskLevel: RiskLevel
+    - status: UserStatus
+    - createdAt: Date
+
+    + markKycApproved(): void
+    + markKycRejected(reason: string): void
+    + suspend(reason: string): void
+  }
+
+  enum KycStatus {
+    NOT_STARTED
+    PENDING
+    APPROVED
+    REJECTED
+  }
+
+  enum RiskLevel {
+    LOW
+    MEDIUM
+    HIGH
+    BLOCKED
+  }
+
+  enum UserStatus {
+    ACTIVE
+    SUSPENDED
+    CLOSED
+  }
+}
+
+package "Assets & Chains" {
+  class Asset {
+    - id: AssetId
+    - symbol: string
+    - name: string
+    - canonicalDecimals: number
+    - status: AssetStatus
+  }
+
+  class Chain {
+    - id: ChainId
+    - chainKey: string
+    - name: string
+    - confirmationThreshold: number
+    - status: ChainStatus
+  }
+
+  class ChainAsset {
+    - id: ChainAssetId
+    - assetId: AssetId
+    - chainId: ChainId
+    - contractAddress?: string
+    - onChainDecimals: number
+    - isNativeAsset: boolean
+    - status: ChainAssetStatus
+  }
+
+  class Money <<ValueObject>> {
+    - assetId: AssetId
+    - amountRaw: bigint
+
+    + add(other: Money): Money
+    + subtract(other: Money): Money
+    + isZero(): boolean
+    + isPositive(): boolean
+    + isNegative(): boolean
+    + assertSameAsset(other: Money): void
+    + toAtomicString(): string
+  }
+
+  enum AssetStatus {
+    ENABLED
+    DISABLED
+  }
+
+  enum ChainStatus {
+    ENABLED
+    DISABLED
+    DEGRADED
+  }
+
+  enum ChainAssetStatus {
+    ENABLED
+    DEPOSITS_DISABLED
+    WITHDRAWALS_DISABLED
+    DISABLED
+  }
+}
+
+package "Ledger" {
+  class Account {
+    - id: AccountId
+    - userId: UserId
+    - assetId: AssetId
+    - availableBalance: Money
+    - reservedBalance: Money
+    - status: AccountStatus
+
+    + canReserve(amount: Money): boolean
+    + reserve(amount: Money): void
+    + releaseReservation(amount: Money): void
+    + credit(amount: Money): void
+    + debitReserved(amount: Money): void
+  }
+
+  class LedgerEntry {
+    - id: LedgerEntryId
+    - accountId: AccountId
+    - amount: Money
+    - direction: LedgerDirection
+    - type: LedgerEntryType
+    - referenceType: string
+    - referenceId: string
+    - idempotencyKey: string
+    - createdAt: Date
+  }
+
+  enum AccountStatus {
+    ACTIVE
+    FROZEN
+    CLOSED
+  }
+
+  enum LedgerDirection {
+    DEBIT
+    CREDIT
+  }
+
+  enum LedgerEntryType {
+    DEPOSIT_CREDIT
+    WITHDRAWAL_RESERVE
+    WITHDRAWAL_FINALIZE
+    WITHDRAWAL_RELEASE
+    FEE_DEBIT
+    ADJUSTMENT
+  }
+}
+
+package "On-chain Observation" {
+  class DepositAddress {
+    - id: DepositAddressId
+    - userId: UserId
+    - chainId: ChainId
+    - address: string
+    - keyReference: string
+    - status: DepositAddressStatus
+  }
+
+  class ChainBlock {
+    - id: ChainBlockId
+    - chainId: ChainId
+    - blockNumber: bigint
+    - blockHash: string
+    - parentHash: string
+    - processedAt: Date
+  }
+
+  class BlockchainTransaction {
+    - id: ChainTransactionId
+    - chainId: ChainId
+    - txHash: string
+    - blockNumber?: bigint
+    - blockHash?: string
+    - fromAddress: string
+    - status: ChainTxStatus
+    - confirmations: number
+    - observedAt: Date
+  }
+
+  class ObservedTransfer {
+    - id: ObservedTransferId
+    - chainTransactionId: ChainTransactionId
+    - chainAssetId: ChainAssetId
+    - logIndex: number
+    - fromAddress: string
+    - toAddress: string
+    - amount: Money
+    - detectedAt: Date
+  }
+
+  enum DepositAddressStatus {
+    ACTIVE
+    DISABLED
+  }
+
+  enum ChainTxStatus {
+    OBSERVED
+    CONFIRMING
+    CONFIRMED
+    FAILED
+    REORGED
+  }
+}
+
+package "Transfers" {
+  class Deposit {
+    - id: DepositId
+    - userId: UserId
+    - accountId: AccountId
+    - observedTransferId: ObservedTransferId
+    - chainAssetId: ChainAssetId
+    - amount: Money
+    - confirmations: number
+    - status: DepositStatus
+
+    + markDetected(): void
+    + markPendingConfirmations(): void
+    + markPendingRiskScreening(): void
+    + markUnderReview(): void
+    + markCredited(): void
+    + markRejected(reason: string): void
+    + markReorged(): void
+  }
+
+  class Withdrawal {
+    - id: WithdrawalId
+    - userId: UserId
+    - accountId: AccountId
+    - chainAssetId: ChainAssetId
+    - destinationAddress: string
+    - amount: Money
+    - networkFee: Money
+    - status: WithdrawalStatus
+    - txHash?: string
+    - idempotencyKey: string
+
+    + totalDebit(): Money
+    + markPolicyChecked(): void
+    + markFundsReserved(): void
+    + markUnderReview(): void
+    + markApproved(): void
+    + markSigned(): void
+    + markBroadcasted(txHash: string): void
+    + markConfirmed(): void
+    + markFailed(reason: string): void
+    + markRejected(reason: string): void
+    + cancel(): void
+  }
+
+  enum DepositStatus {
+    DETECTED
+    PENDING_CONFIRMATIONS
+    PENDING_RISK_SCREENING
+    UNDER_REVIEW
+    CREDITED
+    REJECTED
+    CHAIN_REORGED
+  }
+
+  enum WithdrawalStatus {
+    REQUESTED
+    POLICY_CHECKED
+    FUNDS_RESERVED
+    UNDER_REVIEW
+    APPROVED
+    SIGNED
+    BROADCASTED
+    CONFIRMING
+    CONFIRMED
+    FAILED
+    REJECTED
+    CANCELLED
+  }
+}
+
+package "Compliance" {
+  class RiskAssessment {
+    - id: RiskAssessmentId
+    - subjectType: RiskSubjectType
+    - subjectId: string
+    - riskLevel: RiskLevel
+    - score: number
+    - reason: string
+    - createdAt: Date
+  }
+
+  class ComplianceCase {
+    - id: ComplianceCaseId
+    - subjectType: RiskSubjectType
+    - subjectId: string
+    - status: ComplianceCaseStatus
+    - reason: string
+    - decision?: string
+    - createdAt: Date
+
+    + approve(decision: string): void
+    + reject(decision: string): void
+  }
+
+  enum RiskSubjectType {
+    USER
+    DEPOSIT
+    WITHDRAWAL
+    ADDRESS
+    TRANSACTION
+  }
+
+  enum ComplianceCaseStatus {
+    OPEN
+    APPROVED
+    REJECTED
+    CLOSED
+  }
+}
+
+package "Messaging" {
+  class DomainEvent <<ValueObject>> {
+    - aggregateType: string
+    - aggregateId: string
+    - eventType: string
+    - eventVersion: number
+    - payload: object
+    - occurredAt: Date
+  }
+
+  class OutboxEvent {
+    - id: OutboxEventId
+    - event: DomainEvent
+    - status: OutboxStatus
+    - createdAt: Date
+    - publishedAt?: Date
+  }
+
+  enum OutboxStatus {
+    PENDING
+    PUBLISHED
+    FAILED
+  }
+}
+
+package "Ports" {
+  interface AccountRepository {
+    + findByUserAndAsset(userId: UserId, assetId: AssetId): Promise<Account>
+    + save(account: Account): Promise<void>
+  }
+
+  interface LedgerRepository {
+    + insert(entry: LedgerEntry): Promise<void>
+    + existsByIdempotencyKey(key: string): Promise<boolean>
+  }
+
+  interface DepositRepository {
+    + save(deposit: Deposit): Promise<void>
+    + findByObservedTransfer(id: ObservedTransferId): Promise<Deposit | null>
+  }
+
+  interface WithdrawalRepository {
+    + save(withdrawal: Withdrawal): Promise<void>
+    + findByIdempotencyKey(key: string): Promise<Withdrawal | null>
+  }
+
+  interface ChainAdapter {
+    + getLatestBlockNumber(): Promise<bigint>
+    + getBlock(blockNumber: bigint): Promise<ChainBlock>
+    + getTransactions(blockNumber: bigint): Promise<BlockchainTransaction[]>
+    + getTransferEvents(txHash: string): Promise<ObservedTransfer[]>
+    + broadcastTransaction(signedTx: SignedTransaction): Promise<string>
+    + getTransactionStatus(txHash: string): Promise<ChainTxStatus>
+  }
+
+  interface CustodySigner {
+    + generateDepositAddress(userId: UserId, chainId: ChainId): Promise<DepositAddress>
+    + signWithdrawal(withdrawal: Withdrawal): Promise<SignedTransaction>
+  }
+
+  interface RiskPolicyEngine {
+    + assessDeposit(deposit: Deposit): Promise<RiskAssessment>
+    + assessWithdrawal(withdrawal: Withdrawal): Promise<RiskAssessment>
+  }
+
+  interface OutboxRepository {
+    + save(event: OutboxEvent): Promise<void>
+    + findPending(limit: number): Promise<OutboxEvent[]>
+    + markPublished(id: OutboxEventId): Promise<void>
+  }
+}
+
+' --- Core Structural Relationships ---
+User "1" --> "0..*" Account : owns
+User "1" --> "0..*" DepositAddress : has
+User "1" --> "0..*" Deposit : receives
+User "1" --> "0..*" Withdrawal : requests
+
+Asset "1" --> "0..*" Account : denominates
+Asset "1" --> "0..*" ChainAsset : represented as
+Chain "1" --> "0..*" ChainAsset : supports
+Chain "1" --> "0..*" DepositAddress : has addresses
+Chain "1" --> "0..*" ChainBlock : produces
+Chain "1" --> "0..*" BlockchainTransaction : contains
+
+Money ..> Asset : denominated in
+
+Account "1" --> "0..*" LedgerEntry : posts
+LedgerEntry ..> Money : amount
+
+ChainBlock "1" --> "0..*" BlockchainTransaction : includes
+BlockchainTransaction "1" --> "0..*" ObservedTransfer : emits
+ObservedTransfer "1" --> "0..1" Deposit : materializes
+ObservedTransfer --> ChainAsset : token/native asset
+ObservedTransfer ..> Money : amount
+
+Deposit --> Account : credits
+Deposit --> ChainAsset : source asset
+Deposit ..> Money : amount
+
+Withdrawal --> Account : debits
+Withdrawal --> ChainAsset : destination asset
+Withdrawal ..> Money : amount / fee
+
+Deposit "1" --> "0..1" RiskAssessment : assessed by
+Withdrawal "1" --> "0..1" RiskAssessment : assessed by
+RiskAssessment "1" --> "0..1" ComplianceCase : may open
+
+Deposit ..> DomainEvent : raises
+Withdrawal ..> DomainEvent : raises
+Account ..> DomainEvent : raises
+ComplianceCase ..> DomainEvent : raises
+OutboxEvent *-- DomainEvent : persists
+
+AccountRepository ..> Account
+LedgerRepository ..> LedgerEntry
+DepositRepository ..> Deposit
+WithdrawalRepository ..> Withdrawal
+ChainAdapter ..> ChainBlock
+ChainAdapter ..> BlockchainTransaction
+ChainAdapter ..> ObservedTransfer
+CustodySigner ..> DepositAddress
+CustodySigner ..> Withdrawal
+RiskPolicyEngine ..> RiskAssessment
+OutboxRepository ..> OutboxEvent
+
+' --- Enum Connections ---
+User ..> KycStatus
+User ..> RiskLevel
+User ..> UserStatus
+Asset ..> AssetStatus
+Chain ..> ChainStatus
+ChainAsset ..> ChainAssetStatus
+Account ..> AccountStatus
+LedgerEntry ..> LedgerDirection
+LedgerEntry ..> LedgerEntryType
+DepositAddress ..> DepositAddressStatus
+BlockchainTransaction ..> ChainTxStatus
+Deposit ..> DepositStatus
+Withdrawal ..> WithdrawalStatus
+RiskAssessment ..> RiskSubjectType
+RiskAssessment ..> RiskLevel
+ComplianceCase ..> RiskSubjectType
+ComplianceCase ..> ComplianceCaseStatus
+OutboxEvent ..> OutboxStatus
+
+@enduml
