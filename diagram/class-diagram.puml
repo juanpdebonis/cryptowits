@@ -12,15 +12,25 @@ left to right direction
 package "Identity" {
   class User {
     - id: UserId
-    - email: string
+    - contact: Contact
     - kycStatus: KycStatus
     - riskLevel: RiskLevel
     - status: UserStatus
     - createdAt: Date
+    - accounts: Account[]
+    - depositAddresses: DepositAddress[]
+    - deposits: Deposit[]
+    - withdrawals: Withdrawal[]
 
     + markKycApproved(): void
     + markKycRejected(reason: string): void
     + suspend(reason: string): void
+  }
+
+  class Contact {
+   - email: String
+   - phoneNumber: String
+   - secondaryPhoneNumber: String
   }
 
   enum KycStatus {
@@ -51,6 +61,8 @@ package "Assets & Chains" {
     - name: string
     - canonicalDecimals: number
     - status: AssetStatus
+    - accounts: Account[]
+    - chainAssets: ChainAsset[]
   }
 
   class Chain {
@@ -59,6 +71,10 @@ package "Assets & Chains" {
     - name: string
     - confirmationThreshold: number
     - status: ChainStatus
+    - chainAssets: ChainAsset[]
+    - depositAddresses: DepositAddress[]
+    - blocks: ChainBlock[]
+    - transactions: BlockchainTransaction[]
   }
 
   class ChainAsset {
@@ -111,6 +127,7 @@ package "Ledger" {
     - availableBalance: Money
     - reservedBalance: Money
     - status: AccountStatus
+    - ledgerEntries: LedgerEntry[]
 
     + canReserve(amount: Money): boolean
     + reserve(amount: Money): void
@@ -169,6 +186,7 @@ package "On-chain Observation" {
     - blockHash: string
     - parentHash: string
     - processedAt: Date
+    - transactions: BlockchainTransaction[]
   }
 
   class BlockchainTransaction {
@@ -181,6 +199,7 @@ package "On-chain Observation" {
     - status: ChainTxStatus
     - confirmations: number
     - observedAt: Date
+    - observedTransfers: ObservedTransfer[]
   }
 
   class ObservedTransfer {
@@ -192,6 +211,8 @@ package "On-chain Observation" {
     - toAddress: string
     - amount: Money
     - detectedAt: Date
+    - deposit?: Deposit
+    - chainAsset: ChainAsset
   }
 
   enum DepositAddressStatus {
@@ -218,6 +239,9 @@ package "Transfers" {
     - amount: Money
     - confirmations: number
     - status: DepositStatus
+    - account: Account
+    - chainAsset: ChainAsset
+    - riskAssessment?: RiskAssessment
 
     + markDetected(): void
     + markPendingConfirmations(): void
@@ -239,6 +263,9 @@ package "Transfers" {
     - status: WithdrawalStatus
     - txHash?: string
     - idempotencyKey: string
+    - account: Account
+    - chainAsset: ChainAsset
+    - riskAssessment?: RiskAssessment
 
     + totalDebit(): Money
     + markPolicyChecked(): void
@@ -288,6 +315,7 @@ package "Compliance" {
     - score: number
     - reason: string
     - createdAt: Date
+    - complianceCase?: ComplianceCase
   }
 
   class ComplianceCase {
@@ -464,5 +492,7 @@ RiskAssessment ..> RiskLevel
 ComplianceCase ..> RiskSubjectType
 ComplianceCase ..> ComplianceCaseStatus
 OutboxEvent ..> OutboxStatus
+
+User ..> Contact
 
 @enduml

@@ -1,0 +1,16 @@
+services:
+  postgres:
+    image: postgres:16
+    container_name: cryptowits-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: cryptowits
+      POSTGRES_PASSWORD: cryptowits
+      POSTGRES_DB: cryptowits
+    ports:
+      - "5432:5432"
+    volumes:
+      - cryptowits_postgres_data:/var/lib/postgresql/data
+
+volumes:
+  cryptowits_postgres_data:
